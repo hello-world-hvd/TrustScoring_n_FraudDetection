@@ -3,7 +3,7 @@ import re, os
 
 URI = "bolt://localhost:7687"
 USER = "neo4j"
-PASSWORD = "your_password"
+PASSWORD = "ldrltnd17"
 
 def create_index(conn):
     print("Creating index...")
@@ -40,8 +40,8 @@ def import_edges(conn, files):
         LOAD CSV WITH HEADERS FROM 'file:///edge_df_csv/{f}' AS row
         CALL {{
             WITH row
-            MATCH (src:Account {id: row.src})
-            MATCH (dst:Account {id: row.dst})
+            MATCH (src:Account {{id: row.src}})
+            MATCH (dst:Account {{id: row.dst}})
 
             CREATE (src)-[t:TRANSFER]->(dst)
 
