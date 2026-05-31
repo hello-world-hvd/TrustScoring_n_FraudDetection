@@ -1,0 +1,21 @@
+Demo cần thể hiện được ba nội dung chính:
+ (1) khả năng chấm điểm rủi ro của tài khoản,
+ (2) khả năng phân loại tài khoản nghi vấn bằng mô hình Boosting/GNN,
+ (3) khả năng truy vết các mẫu hình giao dịch bất thường trên Neo4j để tạo bằng chứng phục vụ phân tích hậu kiểm.
+
+Kịch bản demo được thực hiện theo trình tự sau:
+Bước 1: Nhập dữ liệu giao dịch
+ Người dùng đưa vào một tập giao dịch hoặc chọn sẵn một nhóm tài khoản cần kiểm tra. Hệ thống thực hiện tiền xử lý để tạo ra các đặc trưng cần thiết cho mô hình, bao gồm đặc trưng giao dịch, đặc trưng tương tác và đặc trưng đồ thị.
+Bước 2: Tính Trust Score và phân loại mức độ rủi ro
+ Hệ thống sử dụng Trust Score để đánh giá sơ bộ mức độ tin cậy của từng tài khoản. Những tài khoản có điểm tín nhiệm thấp hoặc điểm nghi ngờ cao sẽ được đưa vào danh sách theo dõi đặc biệt.
+Bước 3: Dự đoán gian lận bằng mô hình Boosting/GNN
+ Mô hình đã huấn luyện được dùng để dự đoán xác suất gian lận của từng tài khoản. Với ngưỡng tối ưu đã được xác định trước, hệ thống gán nhãn “nghi vấn” cho các tài khoản vượt ngưỡng. Kết quả dự đoán được hiển thị dưới dạng bảng gồm: mã tài khoản, xác suất gian lận, nhãn dự đoán và mức độ rủi ro.
+Bước 4: Truy vết trên đồ thị Neo4j
+ Các tài khoản có rủi ro cao được đưa sang bước truy vết đồ thị. Hệ thống thực thi các truy vấn Cypher để tìm các mẫu hình bất thường như:
+Fan-out: một tài khoản chia nhỏ tiền đến nhiều tài khoản khác;
+Fan-in: nhiều tài khoản cùng bơm tiền về một tài khoản đích;
+Cycle: tiền đi vòng qua nhiều lớp tài khoản để xóa dấu vết.
+...
+kết quả được lưu ở các file motif, chỉ cần trực quan hóa các mạng lưới giao dịch. Khi tôi nhấp vào một tài khoản thì nó kiểm tra xem tài khoản đấy có nằm trong các giao dịch rửa tiền không, nếu có thì trực quan hóa các mạng lưới ấy
+Bước 5: Xuất bằng chứng và tổng hợp kết quả
+ Kết quả truy vết được xuất ra file CSV, bao gồm danh sách tài khoản nghi vấn và các đặc trưng của motif như in-degree, out-degree, số chu trình, community ID, in/out ratio. Đây là dữ liệu quan trọng để hỗ trợ chuyên viên phân tích đưa ra quyết định cuối cùng.
