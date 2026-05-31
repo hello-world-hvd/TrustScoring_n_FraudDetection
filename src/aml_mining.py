@@ -14,6 +14,72 @@ WEIGHTS_WITH_GNN = {"boosting": 0.35, "gnn": 0.30, "trust": 0.35}
 WEIGHTS_NO_GNN = {"boosting": 0.55, "trust": 0.45}
 SUSPICIOUS_THRESHOLD = 0.55
 MIN_CRITERIA = 2
+MIN_FAN_TARGETS = 3
+MIN_FAN_SOURCES = 3
+MIN_INTERMEDIARIES = 2
+MIN_BIPARTITE_SOURCES = 2
+MIN_BIPARTITE_TARGETS = 2
+MAX_CYCLE_LENGTH = 4
+MIN_STACK_LENGTH = 3
+MAX_STACK_LENGTH = 3
+MOTIF_RESULT_LIMIT = 200
+MOTIF_NAMES = (
+    "fanout",
+    "fanin",
+    "cycle",
+    "gather_scatter",
+    "scatter_gather",
+    "stack",
+    "bipartite",
+)
+MOTIF_COLUMNS = {
+    "fanout": ["source_id", "seed_ids", "num_targets", "target_ids", "total_amount", "tx_count"],
+    "fanin": ["target_id", "seed_ids", "num_sources", "source_ids", "total_amount", "tx_count"],
+    "cycle": ["start_node", "cycle_len", "node_chain", "amounts", "total_flow"],
+    "gather_scatter": [
+        "hub_id",
+        "seed_ids",
+        "num_sources",
+        "source_ids",
+        "num_targets",
+        "target_ids",
+        "incoming_amount",
+        "outgoing_amount",
+        "incoming_tx_count",
+        "outgoing_tx_count",
+        "out_in_ratio",
+    ],
+    "scatter_gather": [
+        "source_id",
+        "destination_id",
+        "seed_groups",
+        "num_mid",
+        "intermediaries",
+        "scatter_amount",
+        "gather_amount",
+        "gather_scatter_ratio",
+    ],
+    "stack": ["start_node", "end_node", "seed_ids", "stack_len", "node_chain", "amounts", "timestamps", "total_flow"],
+    "bipartite": [
+        "anchor_source_id",
+        "seed_ids",
+        "num_sources",
+        "source_ids",
+        "num_targets",
+        "target_ids",
+        "cross_tx_count",
+        "cross_amount",
+        "density_proxy",
+    ],
+    "transaction_evidence": [
+        "source_id",
+        "target_id",
+        "amount",
+        "timestamp",
+        "payment_format",
+        "is_laundering",
+    ],
+}
 
 
 def load_model_outputs(paths: PipelinePaths, include_gnn: bool = True) -> tuple[pd.DataFrame, bool]:
@@ -106,8 +172,10 @@ def identify_suspicious_nodes(df: pd.DataFrame, has_gnn: bool) -> pd.DataFrame:
     return df.sort_values("suspicious_score", ascending=False).reset_index(drop=True)
 
 
-def _records_to_df(records: list[dict]) -> pd.DataFrame:
-    return pd.DataFrame(records) if records else pd.DataFrame()
+def _records_to_df(records: list[dict], columns: list[str] | None = None) -> pd.DataFrame:
+    if records:
+        return pd.DataFrame(records)
+    return pd.DataFrame(columns=columns or [])
 
 
 def detect_motifs_neo4j(suspicious_ids: list[str], limit_nodes: int = 300) -> dict[str, pd.DataFrame]:
@@ -121,61 +189,194 @@ def detect_motifs_neo4j(suspicious_ids: list[str], limit_nodes: int = 300) -> di
         id_property = detect_account_id_property(conn)
         prop = f"`{id_property}`"
         conn.run(f"CREATE INDEX account_id_lookup IF NOT EXISTS FOR (a:Account) ON (a.{prop})")
+        common_params = {
+            "ids": ids,
+            "minFanTargets": MIN_FAN_TARGETS,
+            "minFanSources": MIN_FAN_SOURCES,
+            "minMid": MIN_INTERMEDIARIES,
+            "minBipartiteSources": MIN_BIPARTITE_SOURCES,
+            "minBipartiteTargets": MIN_BIPARTITE_TARGETS,
+            "limit": MOTIF_RESULT_LIMIT,
+        }
         queries = {
-            "fanout": (
+            "fanout":
                 f"""
                 UNWIND $ids AS sid
-                MATCH (a:Account {{{prop}: sid}})-[t:TRANSFER]->(b:Account)
-                WITH a, count(DISTINCT b) AS num_targets, collect(DISTINCT b.{prop})[..20] AS target_ids,
-                     sum(t.amount) AS total_amount, count(t) AS tx_count
-                WHERE num_targets >= 5
-                RETURN a.{prop} AS source_id, num_targets, target_ids, total_amount, tx_count
+                MATCH (seed:Account {{{prop}: sid}})
+                MATCH (seed)-[:TRANSFER*0..1]-(a:Account)
+                WITH DISTINCT a, collect(DISTINCT seed.{prop}) AS seed_ids
+                MATCH (a)-[t:TRANSFER]->(b:Account)
+                WITH a, seed_ids,
+                     count(DISTINCT b) AS num_targets,
+                     collect(DISTINCT b.{prop})[..20] AS target_ids,
+                     sum(t.amount) AS total_amount,
+                     count(t) AS tx_count
+                WHERE num_targets >= $minFanTargets
+                RETURN a.{prop} AS source_id,
+                       seed_ids,
+                       num_targets, target_ids, total_amount, tx_count
                 ORDER BY num_targets DESC
+                LIMIT $limit
                 """,
-                {},
-            ),
-            "fanin": (
+            "fanin":
                 f"""
                 UNWIND $ids AS sid
-                MATCH (b:Account)-[t:TRANSFER]->(a:Account {{{prop}: sid}})
-                WITH a, count(DISTINCT b) AS num_sources, collect(DISTINCT b.{prop})[..20] AS source_ids,
-                     sum(t.amount) AS total_amount, count(t) AS tx_count
-                WHERE num_sources >= 5
-                RETURN a.{prop} AS target_id, num_sources, source_ids, total_amount, tx_count
+                MATCH (seed:Account {{{prop}: sid}})
+                MATCH (seed)-[:TRANSFER*0..1]-(a:Account)
+                WITH DISTINCT a, collect(DISTINCT seed.{prop}) AS seed_ids
+                MATCH (b:Account)-[t:TRANSFER]->(a)
+                WITH a, seed_ids,
+                     count(DISTINCT b) AS num_sources,
+                     collect(DISTINCT b.{prop})[..20] AS source_ids,
+                     sum(t.amount) AS total_amount,
+                     count(t) AS tx_count
+                WHERE num_sources >= $minFanSources
+                RETURN a.{prop} AS target_id,
+                       seed_ids,
+                       num_sources, source_ids, total_amount, tx_count
                 ORDER BY num_sources DESC
+                LIMIT $limit
                 """,
-                {},
-            ),
-            "cycle": (
+            "cycle":
                 f"""
                 UNWIND $ids AS sid
-                MATCH path = (a:Account {{{prop}: sid}})-[:TRANSFER*2..3]->(a)
+                MATCH path = (a:Account {{{prop}: sid}})-[:TRANSFER*2..{MAX_CYCLE_LENGTH}]->(a)
                 WITH a, path, length(path) AS cycle_len,
                      [n IN nodes(path) | n.{prop}] AS node_chain,
                      [r IN relationships(path) | r.amount] AS amounts
+                WITH a, path, cycle_len, node_chain, amounts,
+                     nodes(path)[0..size(nodes(path))-1] AS unique_cycle_nodes
+                WHERE all(i IN range(0, size(unique_cycle_nodes)-1)
+                          WHERE single(j IN range(0, size(unique_cycle_nodes)-1)
+                                       WHERE unique_cycle_nodes[j] = unique_cycle_nodes[i]))
                 RETURN a.{prop} AS start_node, cycle_len, node_chain, amounts,
-                       reduce(s=0.0, x IN amounts | s + x) AS total_flow
-                ORDER BY total_flow DESC LIMIT 500
+                       reduce(s=0.0, x IN amounts | s + coalesce(x, 0.0)) AS total_flow
+                ORDER BY total_flow DESC
+                LIMIT $limit
                 """,
-                {},
-            ),
-            "scatter_gather": (
+            "gather_scatter":
                 f"""
                 UNWIND $ids AS sid
-                MATCH (src:Account {{{prop}: sid}})-[t1:TRANSFER]->(mid:Account)-[t2:TRANSFER]->(dst:Account)
-                WHERE src <> dst AND src <> mid AND mid <> dst
-                WITH src, dst, collect(DISTINCT mid.{prop})[..20] AS intermediaries,
-                     count(DISTINCT mid) AS num_mid, sum(t1.amount) AS scatter_amount, sum(t2.amount) AS gather_amount
-                WHERE num_mid >= 3
-                RETURN src.{prop} AS source, dst.{prop} AS destination, num_mid, intermediaries, scatter_amount, gather_amount
-                ORDER BY num_mid DESC LIMIT 300
+                MATCH (seed:Account {{{prop}: sid}})
+                MATCH (seed)-[:TRANSFER*0..1]-(hub:Account)
+                WITH DISTINCT hub, collect(DISTINCT seed.{prop}) AS seed_ids
+                OPTIONAL MATCH (src:Account)-[tin:TRANSFER]->(hub)
+                WITH hub, seed_ids,
+                     count(DISTINCT src) AS num_sources,
+                     collect(DISTINCT src.{prop})[..20] AS source_ids,
+                     sum(tin.amount) AS incoming_amount,
+                     count(tin) AS incoming_tx_count
+                OPTIONAL MATCH (hub)-[tout:TRANSFER]->(dst:Account)
+                WITH hub, seed_ids, num_sources, source_ids, incoming_amount, incoming_tx_count,
+                     count(DISTINCT dst) AS num_targets,
+                     collect(DISTINCT dst.{prop})[..20] AS target_ids,
+                     sum(tout.amount) AS outgoing_amount,
+                     count(tout) AS outgoing_tx_count
+                WHERE num_sources >= $minFanSources AND num_targets >= $minFanTargets
+                RETURN hub.{prop} AS hub_id,
+                       seed_ids,
+                       num_sources, source_ids,
+                       num_targets, target_ids,
+                       incoming_amount, outgoing_amount,
+                       incoming_tx_count, outgoing_tx_count,
+                       CASE
+                         WHEN incoming_amount IS NULL OR incoming_amount = 0 THEN NULL
+                         ELSE outgoing_amount / incoming_amount
+                       END AS out_in_ratio
+                ORDER BY (num_sources + num_targets) DESC
+                LIMIT $limit
                 """,
-                {},
-            ),
+            "scatter_gather":
+                f"""
+                UNWIND $ids AS sid
+                MATCH (anchor:Account {{{prop}: sid}})
+                WITH DISTINCT anchor, collect(DISTINCT anchor.{prop}) AS seed_ids
+                CALL (anchor) {{
+                    MATCH (anchor)-[t1:TRANSFER]->(mid:Account)-[t2:TRANSFER]->(dst:Account)
+                    RETURN anchor AS src, mid, dst, t1, t2
+                    UNION
+                    MATCH (src:Account)-[t1:TRANSFER]->(anchor)-[t2:TRANSFER]->(dst:Account)
+                    RETURN src, anchor AS mid, dst, t1, t2
+                    UNION
+                    MATCH (src:Account)-[t1:TRANSFER]->(mid:Account)-[t2:TRANSFER]->(anchor)
+                    RETURN src, mid, anchor AS dst, t1, t2
+                }}
+                WITH src, mid, dst, t1, t2, seed_ids
+                WHERE src <> dst AND src <> mid AND mid <> dst
+                WITH src, dst,
+                     collect(DISTINCT mid.{prop})[..20] AS intermediaries,
+                     collect(DISTINCT seed_ids)[..20] AS seed_groups,
+                     count(DISTINCT mid) AS num_mid,
+                     sum(t1.amount) AS scatter_amount,
+                     sum(t2.amount) AS gather_amount
+                WHERE num_mid >= $minMid
+                RETURN src.{prop} AS source_id,
+                       dst.{prop} AS destination_id,
+                       seed_groups,
+                       num_mid, intermediaries, scatter_amount, gather_amount,
+                       CASE
+                         WHEN scatter_amount IS NULL OR scatter_amount = 0 THEN NULL
+                         ELSE gather_amount / scatter_amount
+                       END AS gather_scatter_ratio
+                ORDER BY num_mid DESC
+                LIMIT $limit
+                """,
+            "stack":
+                f"""
+                UNWIND $ids AS sid
+                MATCH (seed:Account {{{prop}: sid}})
+                MATCH (seed)-[:TRANSFER*0..1]-(start:Account)
+                WITH DISTINCT start, collect(DISTINCT seed.{prop}) AS seed_ids
+                MATCH path = (start)-[:TRANSFER*{MIN_STACK_LENGTH}..{MAX_STACK_LENGTH}]->(end_node:Account)
+                WHERE start <> end_node
+                  AND all(n IN nodes(path) WHERE single(m IN nodes(path) WHERE m = n))
+                WITH start, end_node, path, length(path) AS stack_len,
+                     seed_ids,
+                     [n IN nodes(path) | n.{prop}] AS node_chain,
+                     [r IN relationships(path) | r.amount] AS amounts,
+                     [r IN relationships(path) | r.timestamp] AS timestamps
+                RETURN start.{prop} AS start_node,
+                       end_node.{prop} AS end_node,
+                       seed_ids,
+                       stack_len, node_chain, amounts, timestamps,
+                       reduce(s=0.0, x IN amounts | s + coalesce(x, 0.0)) AS total_flow
+                ORDER BY stack_len DESC, total_flow DESC
+                LIMIT $limit
+                """,
+            "bipartite":
+                f"""
+                UNWIND $ids AS sid
+                MATCH (seed:Account {{{prop}: sid}})
+                MATCH (seed)-[:TRANSFER*0..1]-(left:Account)
+                WITH DISTINCT left, collect(DISTINCT seed.{prop}) AS seed_ids
+                MATCH (left)-[:TRANSFER]->(target:Account)<-[t:TRANSFER]-(source:Account)
+                WHERE source <> target AND source <> left
+                WITH left, seed_ids,
+                     collect(DISTINCT source.{prop})[..30] + [left.{prop}] AS source_ids,
+                     collect(DISTINCT target.{prop})[..30] AS target_ids,
+                     count(DISTINCT source) + 1 AS num_sources,
+                     count(DISTINCT target) AS num_targets,
+                     count(t) AS cross_tx_count,
+                     sum(t.amount) AS cross_amount
+                WHERE num_sources >= $minBipartiteSources AND num_targets >= $minBipartiteTargets
+                RETURN left.{prop} AS anchor_source_id,
+                       seed_ids,
+                       num_sources, source_ids,
+                       num_targets, target_ids,
+                       cross_tx_count, cross_amount,
+                       toFloat(cross_tx_count) / toFloat(num_sources * num_targets) AS density_proxy
+                ORDER BY density_proxy DESC, cross_tx_count DESC
+                LIMIT $limit
+                """,
         }
-        for name, (query, extra) in queries.items():
-            motifs[name] = _records_to_df(conn.run(query, {"ids": ids, **extra}))
-        motifs["transactions"] = _records_to_df(_extract_transactions(conn, ids, id_property=id_property))
+        for name, query in queries.items():
+            motifs[name] = _records_to_df(conn.run(query, common_params), columns=MOTIF_COLUMNS.get(name))
+            print(f"[AML] Motif {name}: {len(motifs[name])} rows")
+        motifs["transaction_evidence"] = _records_to_df(
+            _extract_transactions(conn, ids, id_property=id_property),
+            columns=MOTIF_COLUMNS["transaction_evidence"],
+        )
+        print(f"[AML] Transaction evidence: {len(motifs['transaction_evidence'])} rows")
     return motifs
 
 
@@ -184,13 +385,15 @@ def _extract_transactions(conn: Neo4jClient, ids: list[str], id_property: str) -
     return conn.run(
         f"""
         UNWIND $ids AS sid
-        MATCH (src:Account {{{prop}: sid}})-[t:TRANSFER]->(dst:Account)
+        MATCH (seed:Account {{{prop}: sid}})
+        MATCH (src:Account)-[t:TRANSFER]->(dst:Account)
+        WHERE src = seed OR dst = seed
         RETURN src.{prop} AS source_id,
                dst.{prop} AS target_id,
                t.amount AS amount,
                t.timestamp AS timestamp,
                t.payment_format AS payment_format,
-               t.is_laundering AS is_laundering
+               properties(t)["is_laundering"] AS is_laundering
         LIMIT 5000
         """,
         {"ids": ids},
@@ -253,13 +456,19 @@ def save_reports(
     suspicious[available].to_csv(paths.results_dir / "suspicious_nodes.csv", index=False)
     df[[col for col in cols if col in df.columns]].to_csv(paths.results_dir / "all_scores.csv", index=False)
 
-    motif_counts = {}
+    motif_counts = {name: 0 for name in MOTIF_NAMES}
     for name, data in (motifs or {}).items():
-        if data is not None and not data.empty:
+        if data is None:
+            continue
+        if name == "transaction_evidence":
+            data.to_csv(paths.results_dir / "transaction_evidence.csv", index=False)
+            motif_counts[name] = int(len(data))
+            continue
+        if name in MOTIF_NAMES:
             data.to_csv(paths.results_dir / f"motif_{name}.csv", index=False)
             motif_counts[name] = int(len(data))
 
-    if "transactions" not in (motifs or {}):
+    if "transaction_evidence" not in (motifs or {}):
         evidence = _build_offline_transaction_evidence(df, fallback or {})
         if not evidence.empty:
             evidence.to_csv(paths.results_dir / "transaction_evidence.csv", index=False)

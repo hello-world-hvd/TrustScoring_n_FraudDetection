@@ -1,11 +1,11 @@
 # Integrated AML Pipeline
 
-Pipeline trong thư mục này gom các phần đã có của dự án:
+Pipeline trong thư mục này gom các phần chính của dự án:
 
 1. `trust_scoring.py`: tính hoặc nạp TrustScore, PageRank, TrustRank, AntiTrustRank.
 2. `boosting.py`: nạp output Boosting có sẵn hoặc recompute từ `model/output model Boosting`.
 3. `gnn.py`: chuẩn hóa GNN prediction có sẵn hoặc recompute bằng `model/gnn_model.pkl`.
-4. `aml_mining.py`: hợp nhất Trust + Boosting + GNN, chọn node nghi vấn, truy vết motif/transaction evidence.
+4. `aml_mining.py`: hợp nhất Trust + Boosting + GNN, chọn node nghi vấn, truy vết motif và transaction evidence.
 5. `pipeline.py`: CLI chạy end-to-end theo `script_demo.txt`.
 
 ## Chạy demo nhanh không cần Neo4j
@@ -42,10 +42,11 @@ python -m src.pipeline --skip-gnn
 
 Khi Neo4j bật, pipeline sẽ:
 
-- cập nhật label account từ `TRANSFER.is_laundering`,
-- tạo GDS projection `aml_graph`,
-- ghi `pagerank`, `trustrank`, `anti_trustrank`, `trust_score` về Neo4j,
-- truy vết motif Fan-in, Fan-out, Cycle, Scatter-Gather và transaction evidence.
+- cập nhật label account từ `TRANSFER.is_laundering`;
+- tạo GDS projection `aml_graph`;
+- ghi `pagerank`, `trustrank`, `anti_trustrank`, `trust_score` về Neo4j;
+- truy vết đủ 7 motif AML: `fan-in`, `fan-out`, `cycle`, `gather-scatter`, `scatter-gather`, `stack`, `bipartite`;
+- xuất các file `output/demo_results/motif_<name>.csv` và `transaction_evidence.csv`.
 
 ## GNN
 
@@ -66,4 +67,3 @@ Schema cần có:
 ```text
 id,gnn_fraud_prob,gnn_prediction
 ```
-

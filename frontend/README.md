@@ -1,42 +1,33 @@
-# Frontend Demo
+# AML Frontend Demo
 
-Đây là frontend demo cho dự án AML & Trust Scoring.
+Dashboard demo bằng Streamlit cho kịch bản phân tích AML:
 
-## Mục tiêu
-
-- Hiển thị luồng demo theo kịch bản: nhập dữ liệu, tính Trust Score, dự đoán Boosting/GNN, truy vết Neo4j và xuất bằng chứng.
-- Hiển thị bảng Trust Score và phân loại gian lận.
-- Tìm kiếm tài khoản theo `account_id`.
-- Lọc tài khoản theo mức rủi ro và xác suất fraud.
-- Trực quan hóa motif AML và bằng chứng giao dịch.
-- Khi chọn tài khoản nghi ngờ, hiển thị mạng lưới giao dịch liên quan và kiểm tra các pattern Fan-in/Fan-out/Cycle.
-- Xuất CSV evidence để sử dụng trong phân tích hậu kiểm.
+- chấm điểm rủi ro tài khoản bằng Trust Score;
+- hiển thị dự đoán Boosting/GNN;
+- tra cứu tài khoản trong các file motif/evidence;
+- trực quan hóa mạng giao dịch nghi vấn;
+- xuất bảng bằng chứng CSV cho phân tích hậu kiểm;
+- hiển thị thư viện graph ví dụ cho 7 loại gian lận: Fan-in, Fan-out, Cycle, Gather-Scatter, Scatter-Gather, Stack, Bipartite.
 
 ## Chạy demo
 
-1. Cài đặt thư viện cần thiết:
-
 ```bash
+cd frontend
 pip install -r requirements.txt
+streamlit run app.py
 ```
 
-2. Chạy ứng dụng Streamlit:
+Hoặc chạy từ thư mục gốc repo:
 
 ```bash
-streamlit run frontend/app.py
+venv\Scripts\streamlit.exe run frontend\app.py --server.port 8501
 ```
 
-3. Mở trình duyệt theo URL hiển thị trên terminal.
+Ứng dụng đọc dữ liệu từ:
 
-## Dữ liệu sử dụng
+```text
+../output/demo_results/
+../mining-result/
+```
 
-- `output/trust_scores_output.csv`
-- `output/boosting_predictions.csv`
-- `output/gnn_predictions.csv`
-- `output/neo4j_account_features.csv`
-- `output/demo_results/demo_summary.json`
-- `output/demo_results/motif_cycle.csv`
-- `output/demo_results/motif_fanin.csv`
-- `output/demo_results/motif_transactions.csv`
-- `output/demo_results/suspicious_nodes.csv`
-- `output/demo_results/transaction_evidence.csv`
+Tài khoản gợi ý để demo nhanh: `5464_80B9A58F0`.

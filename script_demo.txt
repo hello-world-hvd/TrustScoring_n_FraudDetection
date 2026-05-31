@@ -3,7 +3,7 @@ Demo cần thể hiện được ba nội dung chính:
  (2) khả năng phân loại tài khoản nghi vấn bằng mô hình Boosting/GNN,
  (3) khả năng truy vết các mẫu hình giao dịch bất thường trên Neo4j để tạo bằng chứng phục vụ phân tích hậu kiểm.
 
-Kịch bản demo được thực hiện theo trình tự sau:
+Kịch bản luồng xử lý được thực hiện theo trình tự sau:
 Bước 1: Nhập dữ liệu giao dịch
  Người dùng đưa vào một tập giao dịch hoặc chọn sẵn một nhóm tài khoản cần kiểm tra. Hệ thống thực hiện tiền xử lý để tạo ra các đặc trưng cần thiết cho mô hình, bao gồm đặc trưng giao dịch, đặc trưng tương tác và đặc trưng đồ thị.
 Bước 2: Tính Trust Score và phân loại mức độ rủi ro
@@ -19,3 +19,9 @@ Cycle: tiền đi vòng qua nhiều lớp tài khoản để xóa dấu vết.
 kết quả được lưu ở các file motif, chỉ cần trực quan hóa các mạng lưới giao dịch. Khi tôi nhấp vào một tài khoản thì nó kiểm tra xem tài khoản đấy có nằm trong các giao dịch rửa tiền không, nếu có thì trực quan hóa các mạng lưới ấy
 Bước 5: Xuất bằng chứng và tổng hợp kết quả
  Kết quả truy vết được xuất ra file CSV, bao gồm danh sách tài khoản nghi vấn và các đặc trưng của motif như in-degree, out-degree, số chu trình, community ID, in/out ratio. Đây là dữ liệu quan trọng để hỗ trợ chuyên viên phân tích đưa ra quyết định cuối cùng.
+
+----
+Giao diện demo
+- giao diện dashboard phân tích các tài khoản, các giao dịch, có hiện các tài khoản có độ nghi vấn gian lận cao
+- Khi tôi nhấp vào một tài khoản thì nó kiểm tra xem tài khoản đấy có nằm trong các giao dịch rửa tiền không bằng cách kiểm tra trong các file motif, nếu có thì trực quan hóa các mạng lưới ấy và cho biết đó là loại rửa tiền nào, và bảng thông tin các giao dịch trong mạng lưới ấy(số tiền, thời gian,...).
+giao diện demo phải rõ ràng, chuyên nghiệp
