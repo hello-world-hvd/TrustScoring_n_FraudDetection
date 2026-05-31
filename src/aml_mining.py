@@ -178,10 +178,70 @@ def _records_to_df(records: list[dict], columns: list[str] | None = None) -> pd.
     return pd.DataFrame(columns=columns or [])
 
 
-def detect_motifs_neo4j(suspicious_ids: list[str], limit_nodes: int = 300) -> dict[str, pd.DataFrame]:
+def _hashable_cell(value: object) -> object:
+    if isinstance(value, (list, dict)):
+        return json.dumps(value, sort_keys=True, default=str)
+    return value
+
+
+def _drop_duplicates_safe(df: pd.DataFrame) -> pd.DataFrame:
+    try:
+        return df.drop_duplicates()
+    except TypeError:
+        dedupe_keys = df.apply(lambda col: col.map(_hashable_cell))
+        return df.loc[~dedupe_keys.duplicated()].reset_index(drop=True)
+
+
+def detect_motifs_neo4j(suspicious_ids: list[str], limit_nodes: int = 300, batch_size: int = 30) -> dict[str, pd.DataFrame]:
+    """
+    Detect motifs for suspicious accounts with Neo4j.
+    Processes accounts in batches to avoid memory exhaustion.
+    
+    Args:
+        suspicious_ids: List of account IDs to check for motifs
+        limit_nodes: Maximum number of accounts to process (default 300)
+        batch_size: Number of accounts to process per Neo4j transaction (default 30)
+    """
     ids = suspicious_ids[:limit_nodes]
     if not ids:
         return {}
+    
+    motifs: dict[str, pd.DataFrame] = {}
+    
+    # Split into batches to avoid Neo4j memory exhaustion
+    num_batches = (len(ids) + batch_size - 1) // batch_size
+    print(f"[AML] Processing {len(ids)} suspicious nodes in {num_batches} batches (batch_size={batch_size})")
+    
+    batch_motifs = {key: [] for key in [*MOTIF_NAMES, "transaction_evidence"]}
+    
+    for batch_idx in range(num_batches):
+        batch_start = batch_idx * batch_size
+        batch_end = min(batch_start + batch_size, len(ids))
+        batch_ids = ids[batch_start:batch_end]
+        print(f"[AML] Processing batch {batch_idx + 1}/{num_batches} ({len(batch_ids)} accounts)...")
+        
+        try:
+            batch_result = _detect_motifs_batch(batch_ids)
+            for key, df in batch_result.items():
+                if not df.empty:
+                    batch_motifs[key].append(df)
+        except Exception as e:
+            print(f"[AML] Warning: Batch {batch_idx + 1} failed: {e}. Continuing with other batches...")
+            continue
+    
+    # Combine batch results
+    for key in batch_motifs:
+        if batch_motifs[key]:
+            motifs[key] = pd.concat(batch_motifs[key], ignore_index=True)
+            # Remove duplicates and keep top results
+            if not motifs[key].empty:
+                motifs[key] = _drop_duplicates_safe(motifs[key]).head(MOTIF_RESULT_LIMIT)
+    
+    return motifs
+
+
+def _detect_motifs_batch(batch_ids: list[str]) -> dict[str, pd.DataFrame]:
+    """Process a single batch of suspicious accounts."""
     motifs: dict[str, pd.DataFrame] = {}
     with Neo4jClient(load_neo4j_config()) as conn:
         from .neo4j_features import detect_account_id_property
@@ -190,7 +250,7 @@ def detect_motifs_neo4j(suspicious_ids: list[str], limit_nodes: int = 300) -> di
         prop = f"`{id_property}`"
         conn.run(f"CREATE INDEX account_id_lookup IF NOT EXISTS FOR (a:Account) ON (a.{prop})")
         common_params = {
-            "ids": ids,
+            "ids": batch_ids,
             "minFanTargets": MIN_FAN_TARGETS,
             "minFanSources": MIN_FAN_SOURCES,
             "minMid": MIN_INTERMEDIARIES,
@@ -372,8 +432,9 @@ def detect_motifs_neo4j(suspicious_ids: list[str], limit_nodes: int = 300) -> di
         for name, query in queries.items():
             motifs[name] = _records_to_df(conn.run(query, common_params), columns=MOTIF_COLUMNS.get(name))
             print(f"[AML] Motif {name}: {len(motifs[name])} rows")
+        print("[AML] Extracting transaction evidence...")
         motifs["transaction_evidence"] = _records_to_df(
-            _extract_transactions(conn, ids, id_property=id_property),
+            _extract_transactions(conn, batch_ids, id_property=id_property),
             columns=MOTIF_COLUMNS["transaction_evidence"],
         )
         print(f"[AML] Transaction evidence: {len(motifs['transaction_evidence'])} rows")
@@ -386,8 +447,8 @@ def _extract_transactions(conn: Neo4jClient, ids: list[str], id_property: str) -
         f"""
         UNWIND $ids AS sid
         MATCH (seed:Account {{{prop}: sid}})
-        MATCH (src:Account)-[t:TRANSFER]->(dst:Account)
-        WHERE src = seed OR dst = seed
+        MATCH (seed)-[t:TRANSFER]-(other:Account)
+        WITH startNode(t) AS src, endNode(t) AS dst, t
         RETURN src.{prop} AS source_id,
                dst.{prop} AS target_id,
                t.amount AS amount,
